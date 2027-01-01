@@ -1,0 +1,9 @@
+node_modules
+dist
+.cache
+.DS_Store
+*.local
+# Rebuilt from the MBTA feed: npm run data
+public/data/network.bin
+public/data/shapes.bin
+public/licenses.txt
