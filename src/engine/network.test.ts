@@ -22,10 +22,13 @@ it('packs and unpacks numbers', () => {
 });
 
 it('has no overtaking within a line', () => {
+  // Counted rather than asserted one by one: there are several hundred thousand.
+  let overtakes = 0;
   for (const l of win.lines) {
     const n = l.hubs.length;
-    for (let i = n; i < l.dep.length; i++) expect(l.dep[i] >= l.dep[i - n]).toBe(true);
+    for (let i = n; i < l.dep.length; i++) if (l.dep[i] < l.dep[i - n] || l.arr[i] < l.arr[i - n]) overtakes++;
   }
+  expect(overtakes).toBe(0);
 });
 
 /** A second, unrelated method: scan every vehicle hop in time order. */
@@ -66,14 +69,15 @@ it('finds the same arrivals as an independent method', () => {
     const depart = hour * 3600;
     const truth = scan(origin, depart);
     const s = new Search(net, win, [[origin, 0]], depart);
-    let compared = 0, same = 0;
+    let compared = 0, same = 0, impossible = 0;
     for (let h = 0; h < net.hubCount; h++) {
       if (h === origin || truth[h] > depart + 2 * 3600) continue;
       const mine = Math.min(...s.rounds.slice(1).map((r) => r.rideAt[h]));
       compared++;
-      expect(mine).toBeGreaterThanOrEqual(truth[h]); // never an impossible connection
+      if (mine < truth[h]) impossible++;
       if (mine === truth[h]) same++;
     }
+    expect(impossible).toBe(0);
     expect(compared).toBeGreaterThan(300);
     // The search stops at 5 rides; the scan doesn't.
     expect(same / compared).toBeGreaterThan(0.995);
