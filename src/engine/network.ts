@@ -37,6 +37,8 @@ export class Network {
   /** Street anchors of every hub's entrances. */
   doors: Anchor[][];
   footStart: Int32Array;
+  /** Hubs served by anything other than buses. */
+  railHubs = new Set<number>();
   patStart: Int32Array;
   private tripStart: Int32Array;
   private profStart: Int32Array;
@@ -53,6 +55,10 @@ export class Network {
     this.patStart = offsets(col.patStops);
     this.tripStart = offsets(col.patTrips);
     this.profStart = offsets(col.profLength);
+    for (let p = 0; p < col.patStops.length; p++) {
+      if (meta.routes[col.patRoute[p]].mode === 'BUS') continue;
+      for (let i = this.patStart[p]; i < this.patStart[p + 1]; i++) this.railHubs.add(col.stopHub[col.stopSeq[i]]);
+    }
     const points = offsets(col.hubPoints);
     this.doors = meta.hubs.map((_, h) => {
       const out: Anchor[] = [];

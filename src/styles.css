@@ -64,7 +64,7 @@ button:disabled { cursor: default; opacity: 0.4; }
 .place li > * { display: block; }
 .note { color: var(--muted); font-size: 0.875rem; }
 .dwell { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 0.875rem; }
-.dwell input { width: 64px !important; color: var(--ink); font-size: 1rem; }
+.dwell input[type='number'] { width: 68px; height: 34px; color: var(--ink); font-size: 1rem; }
 .tools { display: flex; }
 .tools button { width: 28px; height: 36px; border: 0; border-radius: 4px; background: none; font-size: 1.1rem; }
 .tools button:hover:not(:disabled) { background: var(--wash); }
@@ -111,13 +111,15 @@ footer li, footer p { margin-top: 8px; }
   .map { height: 38dvh; }
   main { padding: 20px 16px; overflow: visible; }
 }
+/* Place on one line; time spent there and the row tools beneath it. */
+.stops .row { flex-wrap: wrap; gap: 4px 10px; padding: 6px 0 8px; }
+.stops .place { flex: 1 1 calc(100% - 38px); }
+.stops .node { align-self: flex-start; margin-top: 12px; }
+.stops .dwell { margin-left: 38px; }
+.stops .tools { margin-left: auto; }
+.stops .row::before { bottom: calc(100% - 20px); }
+.stops .row:first-child::before { height: 52px; }
+
 @media (max-width: 520px) {
-  .row { flex-wrap: wrap; }
-  .stops .place { flex: 1 1 calc(100% - 38px); }
-  .stops .dwell { margin-left: 38px; }
-  .stops .node { align-self: flex-start; margin-top: 12px; }
-  .stops .row::before { bottom: calc(100% - 20px); }
-  .stops .row:first-child::before { height: 52px; }
-  .tools { margin-left: auto; }
-  .tools button { width: 40px; height: 40px; }
+  .tools button { width: 36px; height: 40px; }
 }

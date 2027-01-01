@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { zonedTime } from './format';
 import { MAX_STOPS } from './optimizer';
+import { searchPlaces } from './api';
 import { coverage, plan } from './planner';
 import { CONTACT_URL, REGION, inRegion } from './region';
 import PlaceInput from './PlaceInput';
@@ -12,10 +13,13 @@ import type { EndMode, Place, PlanResult } from './types';
 interface Stop {
   id: number;
   place: Place | null;
+  /** Typed but not yet matched to a place. */
+  text: string;
   dwell: number;
 }
 interface Form {
   start: Place | null;
+  startText: string;
   stops: Stop[];
   end: EndMode;
   optimize: boolean;
@@ -25,9 +29,9 @@ interface Form {
 }
 
 let nextId = 1;
-const stop = (place: Place | null = null, dwell = 30): Stop => ({ id: nextId++, place, dwell });
+const stop = (place: Place | null = null, dwell = 30): Stop => ({ id: nextId++, place, text: '', dwell });
 const blank = (): Form => ({
-  start: null, stops: [stop(), stop()], end: 'any', optimize: true, penalty: 300, depart: '',
+  start: null, startText: '', stops: [stop(), stop()], end: 'any', optimize: true, penalty: 300, depart: '',
 });
 
 const example = (): Form => ({
@@ -52,6 +56,7 @@ function fromHash(): Form | null {
     if (!Array.isArray(f.stops)) return null;
     return {
       start: ok(f.start) ? f.start : null,
+      startText: '',
       stops: f.stops.slice(0, MAX_STOPS).map((s: Stop) => stop(ok(s.place) ? s.place : null, Number(s.dwell) || 0)),
       end: ['any', 'last', 'return'].includes(f.end) ? f.end : 'any',
       optimize: f.optimize !== false,
@@ -74,6 +79,7 @@ export default function App() {
   const [planning, setPlanning] = useState(false);
   const [feed, setFeed] = useState<Coverage | null>(null);
   const [error, setError] = useState('');
+  const [now, setNow] = useState(localNow);
   const [shareNote, setShareNote] = useState('');
   /** Bumped by every edit or plan, so late answers are ignored. */
   const current = useRef(0);
@@ -102,14 +108,29 @@ export default function App() {
   };
 
   useEffect(() => void coverage.then(setFeed), []);
+  // While leaving now, the shown time follows the clock, but not under someone's typing.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if ((document.activeElement as HTMLInputElement | null)?.type !== 'datetime-local') setNow(localNow());
+    }, 5000);
+    return () => clearInterval(timer);
+  }, []);
 
   async function submit() {
-    const filled = form.stops.filter((s): s is Stop & { place: Place } => !!s.place);
-    if (!form.start) return setError('Choose a starting point from the suggestions.');
-    if (!filled.length) return setError('Choose at least one stop from the suggestions.');
-    if (filled.length !== form.stops.length) {
-      return setError('One stop has no place chosen. Pick a suggestion for it or remove it.');
-    }
+    // Anything typed but not picked becomes its best match, shown in the form.
+    const before = ++current.current;
+    const resolve = async (place: Place | null, text: string) =>
+      place ?? (text.trim() ? ((await searchPlaces(text, near).catch(() => []))[0] ?? null) : null);
+    const start = await resolve(form.start, form.startText);
+    const all = await Promise.all(form.stops.map(async (s) => ({ ...s, place: await resolve(s.place, s.text) })));
+    if (before !== current.current) return;
+    const lost = [{ place: start, text: form.startText }, ...all].find((s) => !s.place && s.text.trim());
+    if (lost) return setError(`Couldn’t find “${lost.text.trim()}”. Check the spelling, or try a street address.`);
+    const filled = all.filter((s): s is Stop & { place: Place } => !!s.place).map((s) => ({ ...s, text: '' }));
+    if (!start) return setError('Enter a starting point.');
+    if (!filled.length) return setError('Enter at least one stop.');
+    // Blank rows go too, so the trip's stop numbers line up with the form and map.
+    setForm((f) => ({ ...f, start, startText: '', stops: filled }));
 
     const run = ++current.current;
     setError('');
@@ -118,7 +139,7 @@ export default function App() {
     const depart = form.depart ? zonedTime(form.depart, REGION.tz).getTime() : Math.ceil(Date.now() / 60_000) * 60_000;
     try {
       const planned = await plan({
-        start: form.start,
+        start,
         stops: filled.map((s) => ({ place: s.place, dwellMin: s.dwell })),
         end: form.end,
         optimize: form.optimize,
@@ -136,7 +157,7 @@ export default function App() {
     if (!navigator.geolocation) return setError('This browser can’t share your location.');
     navigator.geolocation.getCurrentPosition(
       ({ coords: { latitude: lat, longitude: lon } }) => {
-        if (inRegion({ lat, lon })) edit({ start: { name: 'My location', lat, lon } });
+        if (inRegion({ lat, lon })) edit({ start: { name: 'My location', lat, lon }, startText: '' });
         else setError('You’re outside the area the MBTA serves. Type a starting point instead.');
       },
       () => setError('Your location isn’t available. Type a starting point instead.'),
@@ -144,7 +165,8 @@ export default function App() {
   }
 
   async function share() {
-    const data = { ...form, stops: form.stops.map(({ place, dwell }) => ({ place, dwell })) };
+    const { startText: _, ...rest } = form;
+    const data = { ...rest, stops: form.stops.map(({ place, dwell }) => ({ place, dwell })) };
     history.replaceState(null, '', `#${encodeURIComponent(JSON.stringify(data))}`);
     try {
       await navigator.clipboard.writeText(location.href);
@@ -156,7 +178,7 @@ export default function App() {
 
   const places = useMemo(() => form.stops.map((s) => s.place), [form.stops]);
   const near = form.start ?? places.find(Boolean) ?? REGION.center;
-  const empty = !form.start && !places.some(Boolean);
+  const empty = !form.start && !form.startText && !form.stops.some((s) => s.place || s.text);
 
   return (
     <div className="app">
@@ -167,8 +189,8 @@ export default function App() {
         <form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
           <div className="row">
             <span className="node">A</span>
-            <PlaceInput label="Starting point" placeholder="Start from" value={form.start} near={near}
-              onChange={(start) => edit({ start })} />
+            <PlaceInput label="Starting point" placeholder="Start from" value={form.start} text={form.startText} near={near}
+              onChange={(start, startText) => edit({ start, startText })} />
             <button type="button" className="quiet" onClick={locate}>Use my location</button>
           </div>
 
@@ -176,13 +198,14 @@ export default function App() {
             {form.stops.map((s, i) => (
               <li key={s.id} className="row">
                 <span className="node" aria-hidden="true" />
-                <PlaceInput label={`Stop ${i + 1}`} placeholder="Add a stop" value={s.place} near={near}
-                  onChange={(place) => editStop(s.id, { place })} />
+                <PlaceInput label={`Stop ${i + 1}`} placeholder="Add a stop" value={s.place} text={s.text} near={near}
+                  onChange={(place, text) => editStop(s.id, { place, text })} />
                 <label className="dwell">
+                  Time spent here
                   <input type="number" min={0} max={1440} step={5} value={s.dwell}
-                    aria-label={`Minutes to stay at stop ${i + 1}`}
+                    aria-label={`Minutes spent at stop ${i + 1}`}
                     onChange={(e) => editStop(s.id, { dwell: Math.max(0, Math.min(1440, e.target.valueAsNumber || 0)) })} />
-                  min
+                  minutes
                 </label>
                 <span className="tools">
                   <button type="button" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move stop ${i + 1} up`}>↑</button>
@@ -207,12 +230,10 @@ export default function App() {
           <div className="options">
             <label>Leave at
               <span className="time">
-                <input type="datetime-local" value={form.depart || ''} onChange={(e) => edit({ depart: e.target.value })} />
-                {form.depart
-                  ? <button type="button" className="quiet" onClick={() => edit({ depart: '' })}>Now</button>
-                  : <button type="button" className="quiet" onClick={() => edit({ depart: localNow() })}>Set time</button>}
+                <input type="datetime-local" value={form.depart || now} onChange={(e) => edit({ depart: e.target.value })} />
+                <button type="button" className="quiet" onClick={() => { setNow(localNow()); edit({ depart: '' }); }}>Leave now</button>
               </span>
-              <small>{form.depart ? 'Boston time' : 'Leaving now'}</small>
+              <small>{form.depart ? 'Boston time' : 'Leaving now (Boston time)'}</small>
             </label>
             <label>Finish
               <select value={form.end} onChange={(e) => edit({ end: e.target.value as EndMode })}>
@@ -253,18 +274,18 @@ export default function App() {
               {feed && ` Published for dates up to ${feed.lastDate}.`}
             </li>
             <li>
-              Map, and streets used for walking: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>,
+              Map, places, addresses, and streets used for walking: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>,
               available under the <a href="https://opendatacommons.org/licenses/odbl/">Open Database License</a>.
             </li>
             <li>
-              Place search: <a href="https://transitous.org/">Transitous</a> and
+              Place search: OpenStreetMap and MBTA data; for places not found there, <a href="https://transitous.org/">Transitous</a> and
               its <a href="https://transitous.org/sources/">data sources</a>.
             </li>
             <li>Software and fonts: <a href="licenses.txt">open-source licences</a>.</li>
           </ul>
           <p>
             An independent project, not affiliated with or endorsed by MassDOT or the MBTA. Trips are planned in your
-            browser; the text you type in the search boxes goes to Transitous. <a href={CONTACT_URL}>Contact or report a problem</a>
+            browser. Searches with no match in the site’s own data are sent to Transitous. <a href={CONTACT_URL}>Contact or report a problem</a>
           </p>
         </footer>
       </main>

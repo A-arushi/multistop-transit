@@ -1,6 +1,7 @@
 import { NoRouteError, planTrip } from '../optimizer.ts';
-import type { PlanResult, TripRequest } from '../types.ts';
+import type { Place, PlanResult, TripRequest } from '../types.ts';
 import { Network } from './network.ts';
+import { PlaceIndex } from './places.ts';
 import { Router, Shapes } from './router.ts';
 import { WalkGraph } from './walk.ts';
 
@@ -8,6 +9,7 @@ export interface Coverage { version: string; lastDate: string }
 export type Reply =
   | { type: 'ready'; coverage: Coverage }
   | { type: 'result'; id: number; result: PlanResult }
+  | { type: 'places'; id: number; places: Place[] }
   | { type: 'error'; id: number; message: string };
 
 async function load(name: string): Promise<Uint8Array> {
@@ -24,8 +26,19 @@ const ready = (async () => {
 })();
 ready.catch(() => {}); // reported when a plan is asked for
 
-self.onmessage = async ({ data: { id, req } }: MessageEvent<{ id: number; req: TripRequest }>) => {
+const index = Promise.all([load('places'), ready]).then(([bytes, { net }]) => new PlaceIndex(bytes, net));
+index.catch(() => {});
+
+export type Ask = { id: number; req: TripRequest } | { id: number; search: string; near: { lat: number; lon: number } };
+
+self.onmessage = async ({ data }: MessageEvent<Ask>) => {
+  const { id } = data;
   try {
+    if ('search' in data) {
+      postMessage({ type: 'places', id, places: (await index).search(data.search, data.near) } satisfies Reply);
+      return;
+    }
+    const { req } = data;
     const { net, shapes } = await ready;
     if (net.dateIndex(req.depart / 1000) < 0) {
       throw new Error(`The MBTA has published timetables from ${net.firstDate} to ${net.lastDate}. Choose a date in that range.`);
