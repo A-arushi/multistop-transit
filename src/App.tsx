@@ -205,7 +205,7 @@ export default function App() {
                   <input type="number" min={0} max={1440} step={5} value={s.dwell}
                     aria-label={`Minutes spent at stop ${i + 1}`}
                     onChange={(e) => editStop(s.id, { dwell: Math.max(0, Math.min(1440, e.target.valueAsNumber || 0)) })} />
-                  minutes
+                  min
                 </label>
                 <span className="tools">
                   <button type="button" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move stop ${i + 1} up`}>↑</button>
